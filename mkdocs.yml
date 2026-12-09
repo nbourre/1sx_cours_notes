@@ -86,6 +86,8 @@ nav:
     - Le capteur de ligne: 1SX_cours_10_line_tracker/index.md
   - Cours 11:
     - ArduinoJson: 1SX_cours_11_ArduinoJson/index.md
+  - Cours 12:
+    - Machine à états finis: 1SX_cours_12_FSM/index.md
   - Extras:
     - Prototypes de fonctions: extra/prototype_fonction/index.md
     - Spécifications du robot Ranger: extra/ranger_specs.md

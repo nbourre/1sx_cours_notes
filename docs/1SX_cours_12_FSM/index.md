@@ -1,19 +1,6 @@
-# Machine à état fini <!-- omit in toc -->
+# Machine à état fini
 Cet article est une retranscription de l'excellent poste de [J-M-L](https://forum.arduino.cc/t/programmation-automate-fini-machine-a-etat/452532) sur le forum d'Arduino.
 
----
-
-- [Définition](#définition)
-- [Implémentation](#implémentation)
-  - [Rappel : Énumération](#rappel--énumération)
-  - [Rappel : Switch case](#rappel--switch-case)
-- [Mise en pratique : Arduino](#mise-en-pratique--arduino)
-  - [Exercice 1 : Allumer une DEL](#exercice-1--allumer-une-del)
-  - [Exercice 2 : le double-clic](#exercice-2--le-double-clic)
-  - [Exercice 3 : Le chronomètre](#exercice-3--le-chronomètre)
-- [Mise en pratique : Robot Ranger](#mise-en-pratique--robot-ranger)
-  - [Exercice 1 : Allumer l'anneau](#exercice-1--allumer-lanneau)
-- [Références](#références)
 
 ---
 
@@ -22,7 +9,7 @@ Cet article est une retranscription de l'excellent poste de [J-M-L](https://foru
 - Pour passer d’un état à l’autre, il y a une transition.
 - L’idée générale est d’écrire un programme pilotant un système qui doit réagir en déclenchant des actions modifiant le système par exemple en fonction d’événements qui se produisent et la réaction peut dépendre de l’état actuel du système.
 - Souvent, on utilise le sigle FSM dans la documentation
-  - *Finite State Machine*
+    - *Finite State Machine*
 
 ---
 
@@ -39,9 +26,9 @@ Cet article est une retranscription de l'excellent poste de [J-M-L](https://foru
 - On peut ainsi ajouter un nouveau type d’événement lié au temps passé dans un état.
 - Dans ce cas, si l’ampoule est allumée et que le délai est dépassé, celle-ci s’éteindra.
 - On retrouve ainsi
-  - Un événement : Délai expiré
-  - Une action : Éteindre la lumière
-  - Une transition d’état : Passage de allumée à éteinte
+    - Un événement : Délai expiré
+    - Une action : Éteindre la lumière
+    - Une transition d’état : Passage de allumée à éteinte
 
 ![](assets/fsm_click_timeout.png)
 
@@ -49,7 +36,7 @@ Cet article est une retranscription de l'excellent poste de [J-M-L](https://foru
 
 # Implémentation
 
-- Pour faciliter l’implémentation d’une FSM, nous allons utilisé deux principes de programmation
+- Pour faciliter l’implémentation d’une FSM, nous allons utiliser deux principes de programmation
 - L’énumération
 - Le switch case
 
@@ -169,9 +156,10 @@ Dans cet exercice nous souhaitons démarrer avec tout éteint et que le bouton s
 - Quatrième appui la led rouge s'allume en plus
 - Cinquième appui tout s'éteint.
 
-Cela resemble fortement à une machine à état que l'on pourrait décrire ainsi
+Cela ressemble fortement à une machine à état que l'on pourrait décrire ainsi
 
 Plusieurs états:
+
 - tout éteint (REPOS)
 - Led Verte allumée (V)
 - Led Verte et Jaune allumées (VJ)
@@ -232,7 +220,8 @@ Voilà. L'utilisation d'un bouton est relativement simple d'emploi et ça permet
 
 ---
 **Revenons au code**
-Il va falloir déclarer bien sûr toutes les pins utilisées pour les DELs, instancier le bouton, et coder la machine à état en utilisant une union pour les différents états et on va déclarer une fonction `callback` qui est appelée quand on appuie sur le bouton dans la quelle on aura un beau `switch/case` comme mentionné plus haut.
+
+Il va falloir déclarer bien sûr toutes les pins utilisées pour les DELs, instancier le bouton, et coder la machine à état en utilisant une énumération pour les différents états et on va déclarer une fonction `callback` qui est appelée quand on appuie sur le bouton dans laquelle on aura un beau `switch/case` comme mentionné plus haut.
 
 Voici le code commenté :
 
@@ -265,7 +254,7 @@ void mettreAuRepos()
 }
 
 // ------------------------------------------------------
-// La fonction de call back, appellée automatiquement quand on clique
+// La fonction de call back, appelée automatiquement quand on clique
 // ------------------------------------------------------
 void simpleclick()
 {
@@ -344,7 +333,7 @@ Ces nouvelles transitions s'ajoutent aux anciennes.
 
 Comment va-t-on gérer cela?
 
-Le concepteur de la librairie OneButton dans sa grands sagesse a prévu cela et cela fonctionne de la même manière que précédemment: vous déclarez une fonction "callback" qui sera appelée quand un double-clic est détecté. On va donc créer une fonction :
+Le concepteur de la librairie OneButton dans sa grande sagesse a prévu cela et cela fonctionne de la même manière que précédemment: vous déclarez une fonction "callback" qui sera appelée quand un double-clic est détecté. On va donc créer une fonction :
     
 ```cpp
 void doubleclick()
@@ -361,7 +350,7 @@ button.attachDoubleClick(doubleclick);
 
 Le code qui se trouve dans le callBack est simple: on peut soit faire un `if` sur l'état pour voir si toutes les DELs sont allumées et faire ce qu'il faut, ou conserver notre structure avec le `switch/case` (un peu moins efficace) ce que je vais faire ici puisque plus lisible.
 
-Cela nous donne donc ceci, toute la magie est dans la focntion `doubleclick()` :
+Cela nous donne donc ceci, toute la magie est dans la fonction `doubleclick()` :
 
 ```cpp
 void doubleclick()
@@ -389,11 +378,12 @@ void doubleclick()
 ## Exercice 3 : Le chronomètre
 Dans cet exercice, on nous demande de nous montrer économe... Il ne faut pas laisser la lumière allumée trop longtemps et donc on nous demande de mettre une minuterie. Le cahier des charges stipule : "Si la lumière est allumée plus de 15 secondes sans action de la part de l'utilisateur, alors tout éteindre."
 
-Maintenant nous somme rodés. On voit tout de suite qu'il s'agit d'un nouveau type d'événement qu'il va falloir prendre en compte dans notre machine à état : le temps qui passe.
+Maintenant nous sommes rodés. On voit tout de suite qu'il s'agit d'un nouveau type d'événement qu'il va falloir prendre en compte dans notre machine à état : le temps qui passe.
 
 Notre machine se complique donc un petit peu. On a un nouvel évènement à prendre en compte, le "délai expiré" qui va générer des transitions nouvelles: une transition qui va de tous les états sauf "tout éteint" vers l'état "tout éteint"
 
-sur un diagramme, les nouvelles transitions ressemblent donc à cela:
+Sur un diagramme, les nouvelles transitions ressemblent donc à cela:
+
 ![](assets/fsm_diagram_03.png)
 
 Ces nouvelles transitions s'ajoutent aux anciennes.
@@ -404,7 +394,7 @@ Comment va-t-on gérer cela?
 
 On ne peut bien sûr pas mettre de delay(15000) dans notre code sinon les boutons ne seraient plus opérationnels. On ne doit pas bloquer le code! On ne va pas réinventer la roue pour cela, on va utiliser une technique classique.
 
-Vous avez tous lu le tutoriel (sinon il faut le lire) [blink without delay](https://docs.arduino.cc/built-in-examples/digital/BlinkWithoutDelay) qui est un des exemples standards de la gestion du temps. Pour ceux dont la langue de Sharespeare est un défi,  il y a l'excellent tutoriel d'[eskimon sur la gestion du temps](http://eskimon.fr/76-arduino-202-introduire-le-temps) et la fonction `millis()` (voir à la fin de l'article).
+Vous avez tous lu le tutoriel (sinon il faut le lire) [blink without delay](https://docs.arduino.cc/built-in-examples/digital/BlinkWithoutDelay) qui est un des exemples standards de la gestion du temps. Pour ceux dont la langue de Shakespeare est un défi,  il y a l'excellent tutoriel d'[eskimon sur la gestion du temps](http://eskimon.fr/76-arduino-202-introduire-le-temps) et la fonction `millis()` (voir à la fin de l'article).
 
 Une fois que vous maitrisez ce concept, on va l'appliquer.
 
@@ -433,7 +423,7 @@ void timeOut()
 }
 ```
 
-Bien sûr il faut ré-armer notre compteur à chaque fois que l'utilsateur appuie sur un bouton puisque le cahier des charges dit 15 secondes après la dernière action. On va donc rajouter dans nos fonctions de callback `simpleclick()` et `doubleclick()` une ligne de code qui maintient notre "top chrono" en faisant simplement
+Bien sûr il faut ré-armer notre compteur à chaque fois que l'utilisateur appuie sur un bouton puisque le cahier des charges dit 15 secondes après la dernière action. On va donc rajouter dans nos fonctions de callback `simpleclick()` et `doubleclick()` une ligne de code qui maintient notre "top chrono" en faisant simplement
 
 ```cpp
 chrono = millis(); // on vient d'avoir une action donc on ré-arme notre chronomètre
@@ -441,8 +431,9 @@ chrono = millis(); // on vient d'avoir une action donc on ré-arme notre chronom
 
 ---
 
-Voici le code finale de l'exercice #3
-<details><summary>Cliquez pour voir</summary>
+Voici le code final de l'exercice #3
+
+<details markdown="1"><summary>Cliquez pour voir</summary>
 
 ```cpp
 // La librairie de gestion des boutons
@@ -479,7 +470,7 @@ void mettreAuRepos()
 }
 
 // ------------------------------------------------------
-// La fonction de call back, appellée automatiquement quand on clique
+// La fonction de call back, appelée automatiquement quand on clique
 // ------------------------------------------------------
 void simpleclick()
 {
@@ -512,7 +503,7 @@ void simpleclick()
 }
 
 // ------------------------------------------------------
-// La fonction de call back, appellée automatiquement quand on double clique
+// La fonction de call back, appelée automatiquement quand on double clique
 // ------------------------------------------------------
 void doubleclick()
 {
@@ -536,7 +527,7 @@ void doubleclick()
 }
 
 // ------------------------------------------------------
-// La fonction de appellée en cas de dépassement du délai
+// La fonction appelée en cas de dépassement du délai
 // (on pourrait aussi faire un if (etatCourant != REPOS) mettreAuRepos(); )
 // ------------------------------------------------------
 void timeOut()
@@ -585,7 +576,7 @@ void loop() {
   // On vérifie l'état des boutons, ce qui déclenche l'appel d'une des fonctions callBack si nécessaire
   button.tick();
 
-  // On vérifie le timer et on déclenche l'évènement si nécéssaire
+  // On vérifie le timer et on déclenche l'évènement si nécessaire
   // rajouter dans la condition “&& (etatCourant != REPOS)” si vous ne souhaitez pas
   // appeler la fonction au repos
   if (currentTime - chrono >= TimeOut) {
@@ -598,6 +589,7 @@ void loop() {
 }
 ```
 Ce code correspond à l'ensemble du diagramme d'états
+
 ![](assets/fsm_diagram_04.png)
 
 
@@ -671,9 +663,10 @@ Dans cet exercice nous souhaitons démarrer avec tout éteint et que la récepti
 - Quatrième appui le segment rouge s'allume en plus
 - Cinquième appui tout s'éteint.
 
-Cela resemble fortement à une machine à état que l'on pourrait décrire ainsi
+Cela ressemble fortement à une machine à état que l'on pourrait décrire ainsi
 
 Plusieurs états:
+
 - tout éteint (REPOS)
 - Segment Vert allumé (V)
 - Segment Vert et Jaune allumés (VJ)
