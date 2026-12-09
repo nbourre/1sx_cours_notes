@@ -46,7 +46,7 @@ Les deux notions se ressemblent dans le code, car ce sont deux fonctions qui re�
 | Rôle | Faire un travail précis et répétitif | Représenter une situation dans laquelle se trouve le système |
 | Quand est-elle appelée? | À chaque tour de `loop()`, peu importe la situation | Seulement lorsque c'est l'état actif |
 | Combien en même temps? | Plusieurs tâches tournent en parallèle | Un seul état actif à la fois |
-| Décide du comportement? | Non, elle produit des données ou des événements | Oui, elle décide quoi faire et quand changer d'état |
+| Décide du comportement? | Non, elle produit des données ou lève des drapeaux | Oui, elle décide quoi faire et quand changer d'état |
 | Exemples | Lire le capteur de distance, faire clignoter une DEL, afficher dans le moniteur série | `REPOS`, `AVANCE`, `EVITEMENT`, `URGENCE` |
 
 !!! example "Exemple"
@@ -136,12 +136,14 @@ void xState(unsigned long ct) {
   const int rate = 500;
 
   static bool firstTime = true;
+  static unsigned long tempsEntree = 0;
 
   // 1. ENTRÉE : exécuté une seule fois en arrivant dans l'état
   if (firstTime) {
     // Code d'initialisation de l'état
     // Exemples : angle de référence, affichage, initialiser le lastTime
     lastTime = ct;
+    tempsEntree = ct;
 
     firstTime = false;
     return;
@@ -158,12 +160,19 @@ void xState(unsigned long ct) {
   bool exiting = false;
   AppState prochainEtat = appState;
 
-  if (conditionA) {
-    prochainEtat = AVANCE;
+  // Transition sur un drapeau : on le consomme si la transition est prise
+  bool transitionA = obstacleDetecte;
+
+  if (transitionA) {
+    obstacleDetecte = false;  // On consomme le drapeau
+    prochainEtat = EVITEMENT;
     exiting = true;
   }
 
-  if (conditionB) {
+  // Transition sur une condition : rien à consommer
+  bool transitionB = ct - tempsEntree >= DUREE_MAX;
+
+  if (transitionB) {
     prochainEtat = STOP;
     exiting = true;
   }
@@ -195,7 +204,8 @@ void xState(unsigned long ct) {
 
 ### 3. Les transitions
 
-- Un état peut avoir plusieurs transitions. Chacune indique le prochain état et met `exiting` à vrai.
+- Un état peut avoir plusieurs transitions. Chacune est d'abord évaluée dans une variable `bool transition...`, puis, si elle est vraie, indique le prochain état et met `exiting` à vrai.
+- Si la transition dépend d'un **drapeau** (voir plus bas), c'est la transition qui le **consomme** en le remettant à `false`.
 - Si plusieurs conditions sont vraies en même temps, c'est la **dernière** qui gagne. Placez donc la transition la plus prioritaire à la fin, ou utilisez des `else if`.
 
 ### 4. La sortie
@@ -246,6 +256,39 @@ int xTaskWithReturn(unsigned long ct) {
 
 ---
 
+## Les drapeaux d'événements
+
+Un événement comme « un clic a été détecté » ou « un obstacle est devant le robot » est représenté par un **drapeau** (*flag*) : une variable globale de type `bool`.
+
+```cpp
+bool obstacleDetecte = false;  // Drapeau levé par une tâche, consommé par un état
+```
+
+Le principe est toujours le même :
+
+1. **Une tâche lève le drapeau** (`obstacleDetecte = true;`). Elle ne décide de rien d'autre : elle ne change pas d'état, n'allume rien, n'arrête pas les moteurs.
+2. **L'état actif consomme le drapeau.** Il l'utilise comme condition de transition et, si la transition est prise, il le remet à `false`.
+
+```cpp
+bool transition = obstacleDetecte;
+
+if (transition) {
+  obstacleDetecte = false;  // On consomme le drapeau
+  prochainEtat = EVITEMENT;
+  exiting = true;
+}
+```
+
+!!! note "Pourquoi un drapeau?"
+    On aurait pu mettre directement le code de la réaction dans la tâche qui détecte l'événement. Mais alors la tâche devrait connaître l'état du système pour savoir quoi faire, et le comportement serait éparpillé partout dans le programme.
+
+    Avec un drapeau, la détection et la décision sont séparées. La tâche dit seulement « c'est arrivé »; c'est l'état actif qui décide de ce que ça veut dire.
+
+!!! warning "Attention!"
+    Un drapeau reste levé tant qu'aucun état ne le consomme. Si un événement n'est pas utilisé dans l'état actif, il peut déclencher une transition plus tard, à un moment inattendu. Si ça pose problème, remettez le drapeau à `false` dans le bloc d'**entrée** de l'état.
+
+---
+
 ## La structure du programme
 
 La `loop()` ne fait qu'orchestrer. Elle ne contient jamais de `delay()`.
@@ -275,36 +318,32 @@ Le robot possède un anneau de 12 DELs RGB. Nous allons l'utiliser pour réalise
 
 ## Faire un « clic » sans bouton
 
-Il n'y a pas de bouton sur le robot. Nous allons donc produire nos **événements** de deux façons :
+Il n'y a pas de bouton sur le robot. Nous allons donc lever nos **drapeaux** de deux façons :
 
 - **Avec le capteur de distance** : si la main reste à moins de 10 cm du capteur pendant 1 seconde, c'est un clic. Il faut retirer la main avant de pouvoir faire un autre clic.
 - **Avec le port série** : la réception du caractère `1` est un clic, et celle du caractère `2` est un double clic.
 
-Les événements sont des variables globales de type `bool`. Les tâches les mettent à vrai, l'état actif les utilise, puis on les remet à faux à la fin de la `loop()`. Ainsi, un événement n'est valide que pour **un seul tour** de `loop()`.
+On a donc deux drapeaux : `clicDetecte` et `doubleClicDetecte`. Les tâches les lèvent et l'état actif les consomme dans ses transitions. La `loop()`, elle, ne touche jamais aux drapeaux.
 
 ```cpp
-// Événements : ils sont valides pour un seul tour de loop()
-bool clic = false;
-bool doubleClic = false;
+// Drapeaux d'événements : levés par les tâches, consommés par les états
+bool clicDetecte = false;
+bool doubleClicDetecte = false;
 
 void loop() {
   currentTime = millis();
 
-  // 1. Les tâches lisent les capteurs et produisent les événements
+  // 1. Les tâches lisent les capteurs et lèvent les drapeaux
   distance = distanceTask(currentTime);
   clicDistanceTask(currentTime);
   serialTask(currentTime);
 
-  // 2. L'état actif réagit aux événements
+  // 2. L'état actif réagit aux drapeaux et les consomme
   stateManager(currentTime);
-
-  // 3. Les événements ont été traités, on les efface
-  clic = false;
-  doubleClic = false;
 }
 ```
 
-Voici les tâches qui produisent les événements.
+Voici les tâches qui lèvent les drapeaux. Remarquez qu'aucune d'elles ne change l'état ou n'allume l'anneau.
 
 ```cpp
 MeUltrasonicSensor ultraSensor(PORT_10);  // Adaptez le port selon votre branchement
@@ -340,7 +379,7 @@ void clicDistanceTask(unsigned long ct) {
     }
 
     if (!clicEnvoye && ct - debutPresence >= DUREE_CLIC) {
-      clic = true;
+      clicDetecte = true;
       clicEnvoye = true;
     }
   } else {
@@ -355,8 +394,8 @@ void serialTask(unsigned long ct) {
 
   char c = Serial.read();
 
-  if (c == '1') clic = true;
-  else if (c == '2') doubleClic = true;
+  if (c == '1') clicDetecte = true;
+  else if (c == '2') doubleClicDetecte = true;
 }
 ```
 
@@ -432,7 +471,7 @@ void afficherNiveau(int niveau) {
 }
 ```
 
-Voici les deux premiers états. Remarquez que ces états n'ont pas de travail périodique : ils allument l'anneau à l'entrée et attendent un événement.
+Voici les deux premiers états. Remarquez que ces états n'ont pas de travail périodique : ils allument l'anneau à l'entrée et attendent que le drapeau `clicDetecte` soit levé.
 
 ```cpp
 void reposState(unsigned long ct) {
@@ -449,7 +488,10 @@ void reposState(unsigned long ct) {
   bool exiting = false;
   AppState prochainEtat = REPOS;
 
-  if (clic) {
+  bool transitionClic = clicDetecte;
+
+  if (transitionClic) {
+    clicDetecte = false;  // On consomme le drapeau
     prochainEtat = ETAT_V;
     exiting = true;
   }
@@ -475,7 +517,10 @@ void vState(unsigned long ct) {
   bool exiting = false;
   AppState prochainEtat = ETAT_V;
 
-  if (clic) {
+  bool transitionClic = clicDetecte;
+
+  if (transitionClic) {
+    clicDetecte = false;  // On consomme le drapeau
     prochainEtat = ETAT_VJ;
     exiting = true;
   }
@@ -521,13 +566,19 @@ Avec notre modèle, on n'a qu'à ajouter une transition dans chaque état. Le bl
   bool exiting = false;
   AppState prochainEtat = ETAT_V;
 
-  if (clic) {
+  bool transitionClic = clicDetecte;
+
+  if (transitionClic) {
+    clicDetecte = false;  // On consomme le drapeau
     prochainEtat = ETAT_VJ;
     exiting = true;
   }
 
   // Nouvelle transition
-  if (doubleClic) {
+  bool transitionDoubleClic = doubleClicDetecte;
+
+  if (transitionDoubleClic) {
+    doubleClicDetecte = false;  // On consomme le drapeau
     prochainEtat = ETAT_VJOR;
     exiting = true;
   }
@@ -541,7 +592,7 @@ Avec notre modèle, on n'a qu'à ajouter une transition dans chaque état. Le bl
 
 **À faire :** ajoutez la transition du double clic dans tous les états.
 
-**Question :** dans `ETAT_VJOR`, le clic et le double clic mènent tous les deux à `REPOS`. Comment pourriez-vous écrire cette transition en un seul `if`?
+**Question :** dans `ETAT_VJOR`, le clic et le double clic mènent tous les deux à `REPOS`. Pourquoi est-il préférable de garder deux transitions séparées plutôt que d'écrire `if (clicDetecte || doubleClicDetecte)`? Indice : que deviendrait le drapeau qui n'a pas été remis à `false`?
 
 ---
 
@@ -580,18 +631,26 @@ void vState(unsigned long ct) {
   bool exiting = false;
   AppState prochainEtat = ETAT_V;
 
-  if (clic) {
+  bool transitionClic = clicDetecte;
+
+  if (transitionClic) {
+    clicDetecte = false;  // On consomme le drapeau
     prochainEtat = ETAT_VJ;
     exiting = true;
   }
 
-  if (doubleClic) {
+  bool transitionDoubleClic = doubleClicDetecte;
+
+  if (transitionDoubleClic) {
+    doubleClicDetecte = false;  // On consomme le drapeau
     prochainEtat = ETAT_VJOR;
     exiting = true;
   }
 
   // Nouvelle transition : délai expiré
-  if (ct - tempsEntree >= DELAI_INACTIVITE) {
+  bool transitionDelai = ct - tempsEntree >= DELAI_INACTIVITE;
+
+  if (transitionDelai) {
     prochainEtat = REPOS;
     exiting = true;
   }
@@ -639,9 +698,9 @@ MeUltrasonicSensor ultraSensor(PORT_10);  // Adaptez le port selon votre branche
 unsigned long currentTime = 0;
 int distance = 400;
 
-// Événements : ils sont valides pour un seul tour de loop()
-bool clic = false;
-bool doubleClic = false;
+// Drapeaux d'événements : levés par les tâches, consommés par les états
+bool clicDetecte = false;
+bool doubleClicDetecte = false;
 
 #pragma region Affichage
 
@@ -704,7 +763,7 @@ void clicDistanceTask(unsigned long ct) {
     }
 
     if (!clicEnvoye && ct - debutPresence >= DUREE_CLIC) {
-      clic = true;
+      clicDetecte = true;
       clicEnvoye = true;
     }
   } else {
@@ -719,8 +778,8 @@ void serialTask(unsigned long ct) {
 
   char c = Serial.read();
 
-  if (c == '1') clic = true;
-  else if (c == '2') doubleClic = true;
+  if (c == '1') clicDetecte = true;
+  else if (c == '2') doubleClicDetecte = true;
 }
 
 #pragma endregion
@@ -741,12 +800,18 @@ void reposState(unsigned long ct) {
   bool exiting = false;
   AppState prochainEtat = REPOS;
 
-  if (clic) {
+  bool transitionClic = clicDetecte;
+
+  if (transitionClic) {
+    clicDetecte = false;  // On consomme le drapeau
     prochainEtat = ETAT_V;
     exiting = true;
   }
 
-  if (doubleClic) {
+  bool transitionDoubleClic = doubleClicDetecte;
+
+  if (transitionDoubleClic) {
+    doubleClicDetecte = false;  // On consomme le drapeau
     prochainEtat = ETAT_VJOR;
     exiting = true;
   }
@@ -774,17 +839,25 @@ void vState(unsigned long ct) {
   bool exiting = false;
   AppState prochainEtat = ETAT_V;
 
-  if (clic) {
+  bool transitionClic = clicDetecte;
+
+  if (transitionClic) {
+    clicDetecte = false;  // On consomme le drapeau
     prochainEtat = ETAT_VJ;
     exiting = true;
   }
 
-  if (doubleClic) {
+  bool transitionDoubleClic = doubleClicDetecte;
+
+  if (transitionDoubleClic) {
+    doubleClicDetecte = false;  // On consomme le drapeau
     prochainEtat = ETAT_VJOR;
     exiting = true;
   }
 
-  if (ct - tempsEntree >= DELAI_INACTIVITE) {
+  bool transitionDelai = ct - tempsEntree >= DELAI_INACTIVITE;
+
+  if (transitionDelai) {
     prochainEtat = REPOS;
     exiting = true;
   }
@@ -812,17 +885,25 @@ void vjState(unsigned long ct) {
   bool exiting = false;
   AppState prochainEtat = ETAT_VJ;
 
-  if (clic) {
+  bool transitionClic = clicDetecte;
+
+  if (transitionClic) {
+    clicDetecte = false;  // On consomme le drapeau
     prochainEtat = ETAT_VJO;
     exiting = true;
   }
 
-  if (doubleClic) {
+  bool transitionDoubleClic = doubleClicDetecte;
+
+  if (transitionDoubleClic) {
+    doubleClicDetecte = false;  // On consomme le drapeau
     prochainEtat = ETAT_VJOR;
     exiting = true;
   }
 
-  if (ct - tempsEntree >= DELAI_INACTIVITE) {
+  bool transitionDelai = ct - tempsEntree >= DELAI_INACTIVITE;
+
+  if (transitionDelai) {
     prochainEtat = REPOS;
     exiting = true;
   }
@@ -850,17 +931,25 @@ void vjoState(unsigned long ct) {
   bool exiting = false;
   AppState prochainEtat = ETAT_VJO;
 
-  if (clic) {
+  bool transitionClic = clicDetecte;
+
+  if (transitionClic) {
+    clicDetecte = false;  // On consomme le drapeau
     prochainEtat = ETAT_VJOR;
     exiting = true;
   }
 
-  if (doubleClic) {
+  bool transitionDoubleClic = doubleClicDetecte;
+
+  if (transitionDoubleClic) {
+    doubleClicDetecte = false;  // On consomme le drapeau
     prochainEtat = ETAT_VJOR;
     exiting = true;
   }
 
-  if (ct - tempsEntree >= DELAI_INACTIVITE) {
+  bool transitionDelai = ct - tempsEntree >= DELAI_INACTIVITE;
+
+  if (transitionDelai) {
     prochainEtat = REPOS;
     exiting = true;
   }
@@ -888,8 +977,25 @@ void vjorState(unsigned long ct) {
   bool exiting = false;
   AppState prochainEtat = ETAT_VJOR;
 
-  // Clic, double clic ou inactivité : on retourne au repos
-  if (clic || doubleClic || ct - tempsEntree >= DELAI_INACTIVITE) {
+  bool transitionClic = clicDetecte;
+
+  if (transitionClic) {
+    clicDetecte = false;  // On consomme le drapeau
+    prochainEtat = REPOS;
+    exiting = true;
+  }
+
+  bool transitionDoubleClic = doubleClicDetecte;
+
+  if (transitionDoubleClic) {
+    doubleClicDetecte = false;  // On consomme le drapeau
+    prochainEtat = REPOS;
+    exiting = true;
+  }
+
+  bool transitionDelai = ct - tempsEntree >= DELAI_INACTIVITE;
+
+  if (transitionDelai) {
     prochainEtat = REPOS;
     exiting = true;
   }
@@ -933,17 +1039,13 @@ void setup() {
 void loop() {
   currentTime = millis();
 
-  // 1. Les tâches lisent les capteurs et produisent les événements
+  // 1. Les tâches lisent les capteurs et lèvent les drapeaux
   distance = distanceTask(currentTime);
   clicDistanceTask(currentTime);
   serialTask(currentTime);
 
-  // 2. L'état actif réagit aux événements
+  // 2. L'état actif réagit aux drapeaux et les consomme
   stateManager(currentTime);
-
-  // 3. Les événements ont été traités, on les efface
-  clic = false;
-  doubleClic = false;
 }
 
 #pragma endregion
