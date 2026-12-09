@@ -1,60 +1,77 @@
-# Machine à état fini
-Cet article est une retranscription de l'excellent poste de [J-M-L](https://forum.arduino.cc/t/programmation-automate-fini-machine-a-etat/452532) sur le forum d'Arduino.
+# Machine à états finis
 
+Jusqu'ici, vous avez appris à écrire des **tâches** qui s'exécutent sans bloquer le programme grâce à `millis()`. Quand le robot doit se comporter différemment selon la situation (attendre, avancer, éviter un obstacle, etc.), les `if` imbriqués deviennent vite difficiles à lire. La machine à états finis permet de structurer ce genre de programme.
 
 ---
 
 # Définition
-- Une machine peut avoir un ou plusieurs états.
-- Pour passer d’un état à l’autre, il y a une transition.
-- L’idée générale est d’écrire un programme pilotant un système qui doit réagir en déclenchant des actions modifiant le système par exemple en fonction d’événements qui se produisent et la réaction peut dépendre de l’état actuel du système.
-- Souvent, on utilise le sigle FSM dans la documentation
-    - *Finite State Machine*
+
+- Un système peut avoir un ou plusieurs **états**. Il ne se trouve que dans **un seul état à la fois**.
+- Pour passer d'un état à l'autre, il y a une **transition**.
+- Une transition est déclenchée par un **événement** : un bouton appuyé, une distance trop courte, un délai expiré, une commande reçue, etc.
+- Une transition peut être accompagnée d'une **action** : allumer une DEL, arrêter un moteur, afficher un message, etc.
+- La réaction à un événement dépend de l'état actuel du système. Un même événement peut produire un résultat différent selon l'état dans lequel on se trouve.
+- On utilise souvent le sigle FSM dans la documentation, pour *Finite State Machine*.
 
 ---
 
-- Pensez à une ampoule qui peut avoir 2 états soit allumée ou éteinte
-- Pour passer d’un état à l’autre on appuie sur un bouton
-- Il n’y a qu’un seul événement possible
+Pensez à une ampoule qui peut avoir 2 états : allumée ou éteinte.
 
+- Pour passer d'un état à l'autre, on appuie sur un bouton.
+- Il n'y a qu'un seul événement possible : le clic.
+- Le même clic allume l'ampoule si elle est éteinte et l'éteint si elle est allumée. C'est l'état actuel qui décide.
 
 ![](assets/fsm_single_click.png)
 
 ---
 
-- Souvent on retrouve des interrupteurs avec minuterie
-- On peut ainsi ajouter un nouveau type d’événement lié au temps passé dans un état.
-- Dans ce cas, si l’ampoule est allumée et que le délai est dépassé, celle-ci s’éteindra.
-- On retrouve ainsi
-    - Un événement : Délai expiré
-    - Une action : Éteindre la lumière
-    - Une transition d’état : Passage de allumée à éteinte
+On retrouve souvent des interrupteurs avec minuterie. On ajoute alors un nouveau type d'événement lié au **temps passé dans un état**. Si l'ampoule est allumée et que le délai est dépassé, elle s'éteint.
+
+On retrouve ainsi :
+
+- Un événement : délai expiré
+- Une action : éteindre la lumière
+- Une transition d'état : passage de allumée à éteinte
 
 ![](assets/fsm_click_timeout.png)
 
 ---
 
-# Implémentation
+# Tâche ou état?
 
-- Pour faciliter l’implémentation d’une FSM, nous allons utiliser deux principes de programmation
-- L’énumération
-- Le switch case
+Les deux notions se ressemblent dans le code, car ce sont deux fonctions qui reçoivent le temps courant. Elles n'ont toutefois pas le même rôle.
+
+| | Tâche | État |
+|---|---|---|
+| Rôle | Faire un travail précis et répétitif | Représenter une situation dans laquelle se trouve le système |
+| Quand est-elle appelée? | À chaque tour de `loop()`, peu importe la situation | Seulement lorsque c'est l'état actif |
+| Combien en même temps? | Plusieurs tâches tournent en parallèle | Un seul état actif à la fois |
+| Décide du comportement? | Non, elle produit des données ou des événements | Oui, elle décide quoi faire et quand changer d'état |
+| Exemples | Lire le capteur de distance, faire clignoter une DEL, afficher dans le moniteur série | `REPOS`, `AVANCE`, `EVITEMENT`, `URGENCE` |
+
+!!! example "Exemple"
+    Un robot aspirateur a une tâche qui lit le capteur de distance toutes les 100 ms. Cette tâche ne sait pas ce que fait le robot, elle met simplement la distance à jour.
+
+    L'état `AVANCE` utilise cette distance pour décider s'il doit passer à l'état `EVITEMENT`. Dans l'état `REPOS`, la même distance est ignorée.
 
 ---
 
-## Rappel : Énumération
+# Implémentation
 
-L’énumération est un type de donnée qui consiste en un ensemble de valeurs nommées
+Pour implémenter une FSM, nous utiliserons deux principes de programmation :
 
-Exemple :
-  
-```c	
-enum Jour {DIMANCHE, LUNDI, MARDI, MERCREDI, JEUDI, VENDREDI, SAMEDI};
-```
+1. L'**énumération** pour nommer les états
+2. Le **switch case** pour appeler la fonction de l'état actif
 
-Ce code va déclarer un type `Jour` qui peut prendre les valeurs suivantes : DIMANCHE, LUNDI, MARDI, MERCREDI, JEUDI, VENDREDI, SAMEDI.
+On ajoutera ensuite un **modèle de fonction d'état** et un **modèle de tâche** que l'on réutilisera dans tous nos projets.
 
-```c
+---
+
+## Rappel : l'énumération
+
+L'énumération est un type de donnée qui consiste en un ensemble de valeurs nommées.
+
+```cpp
 enum Jour {DIMANCHE, LUNDI, MARDI, MERCREDI, JEUDI, VENDREDI, SAMEDI};
 
 Jour jour = MERCREDI;
@@ -67,263 +84,430 @@ void setup() {
 void loop() {}
 ```
 
-Je vais voir la valeur 3 s'afficher dans le moniteur série.
+La valeur 3 s'affichera dans le moniteur série.
 
-**Question :** Pour quelle raison ce sera cette valeur?
-
----
-
-Pourquoi je parle de cela? Parce qu'un `enum` c'est bien pratique pour lister les états de notre système de façon à ce que le programmeur s'y retrouve facilement.
-
-Dans mon exemple ci dessus de minuterie, on a vu qu'on avait deux états et donc on pourrait déclarer :
-
-`enum Etat {LAMP_ETEINTE, LAMPE_ALLUMEE} ;`
-
-Je définis ainsi un type `Etat` qui peut prendre les valeurs `LAMP_ETEINTE` ou `LAMPE_ALLUMEE`.
+**Question :** pour quelle raison ce sera cette valeur?
 
 ---
 
-## Rappel : Switch case
+Un `enum` est très pratique pour lister les états de notre système. Le programmeur s'y retrouve facilement, car on lit `AVANCE` au lieu d'un chiffre sans signification.
 
-Je vous laisse le soin de lire la doc de programmation sur le [switch/case](https://arduinogetstarted.com/reference/arduino-switch-case). Son intérêt réside dans le fait que bien souvent dans nos machines à état, on aura besoin de dire "si l'état courant est celui ci, alors faire cela, sinon si l'état courant est celui là alors faire autre chose etc... Si vous avez de nombreux états possibles, tous ces tests imbriqués rendent le code difficile à lire et le `switch/case` simplifie tout cela. En combinant cela habilement avec notre `enum`, on pourra par exemple écrire
+```cpp
+enum AppState {STOP, AVANCE, EVITEMENT};
 
-```c
-enum Etat {LAMP_ETEINTE, LAMPE_ALLUMEE} ;
+AppState appState = STOP;  // L'état courant du système
+```
 
-Etat etatCourant = LAMP_ETEINTE;
+La variable globale `appState` contient en tout temps l'état actif.
 
-//...
+---
 
-  switch (etatCourant) {
-    case LAMP_ETEINTE:
-      // faire quelque chose
+## Rappel : le switch case et le gestionnaire d'états
 
+Je vous laisse lire la documentation sur le [switch/case](https://docs.arduino.cc/language-reference/en/structure/control-structure/switchCase/){target="_blank"}. Son intérêt est que, dans une machine à états, on doit sans cesse dire : « si l'état courant est celui-ci, alors fais cela, sinon si c'est celui-là, alors fais autre chose ». Avec plusieurs états, les `if` imbriqués deviennent illisibles. Le `switch/case` simplifie tout cela.
+
+On regroupe ce `switch` dans une fonction appelée `stateManager()`. Son seul travail est d'appeler la fonction de l'état actif.
+
+```cpp
+void stateManager(unsigned long ct) {
+  switch (appState) {
+    case STOP:
+      stopState(ct);
       break;
-
-    case LAMPE_ALLUMEE:
-      // faire quelque chose d'autre
-
+    case AVANCE:
+      avanceState(ct);
+      break;
+    case EVITEMENT:
+      evitementState(ct);
       break;
   }
-
-// ...
+}
 ```
 
 ---
 
-# Mise en pratique : Arduino
+## Le modèle d'état
 
-> **Note :** Version avec le robot Ranger plus bas
+Chaque état est une fonction qui reçoit le temps courant. Elle est divisée en **4 parties**.
 
-Construisons un cas un peu similaire à celui de la minuterie, mais un peu plus complexe pour avoir de nombreux états à gérer.
+```cpp
+void xState(unsigned long ct) {
+  static unsigned long lastTime = 0;
+  const int rate = 500;
 
-Étape 1: monter sa platine d'essai et connecter l'Arduino
+  static bool firstTime = true;
 
-Il vous faudra
+  // 1. ENTRÉE : exécuté une seule fois en arrivant dans l'état
+  if (firstTime) {
+    // Code d'initialisation de l'état
+    // Exemples : angle de référence, affichage, initialiser le lastTime
+    lastTime = ct;
 
-- 4 DELs de couleur (rouge, orange, jaune, verte)
-- 4 résistances de 200Ω à 300Ω (en fonction de vos DELs)    
-- 1 bouton momentané    
-- 1 Arduino UNO ou similaire
-- Des fils pour connecter tout cela
+    firstTime = false;
+    return;
+  }
 
-Voici le montage:
+  // 2. TRAVAIL : exécuté à chaque appel, au rythme de rate (si nécessaire)
+  if (ct - lastTime < rate) return;
 
-![](assets/fsm_demo.png)
+  lastTime = ct;
 
-![](assets/fsm_demo_pins.png)
+  // Code de job à faire
 
-On relie les GND de l'Arduino avec le rail GND de la platine d'essai ( j'ai relié les 2 rails opposés GND de la platine ensemble pour avoir GND des 2 côtés).
+  // 3. TRANSITIONS : qu'est-ce qui fait que l'on sort de l'état?
+  bool exiting = false;
+  AppState prochainEtat = appState;
 
-On connecte
+  if (conditionA) {
+    prochainEtat = AVANCE;
+    exiting = true;
+  }
 
-- Pin 4 --> bouton --> GND (en câblant 'croisé' on est sûr d'avoir les bonnes pins)
-- Pin 8 --> Led rouge --> 200 Ω --> GND
-- Pin 9 --> Led orange --> 200 Ω --> GND
-- Pin 10 --> Led jaune --> 200 Ω --> GND
-- Pin 11 --> Led verte --> 200 Ω --> GND
+  if (conditionB) {
+    prochainEtat = STOP;
+    exiting = true;
+  }
 
-Voilà à partir de là on va effectuer 3 exercices pour comprendre comment fonctionne une FSM.
+  // 4. SORTIE : nettoyage commun à toutes les transitions
+  if (exiting) {
+    // Code pour terminer l'état
+    // Exemples : arrêter les moteurs, éteindre les DELs
+
+    firstTime = true;         // Pour que l'entrée soit refaite au prochain passage
+    appState = prochainEtat;  // Changement d'état
+  }
+}
+```
+
+### 1. L'entrée
+
+- La variable `static bool firstTime` permet de savoir si c'est le premier appel depuis que l'on est entré dans l'état.
+- On y met le code qui ne doit s'exécuter **qu'une seule fois** : réinitialiser des variables, mémoriser l'heure d'entrée, afficher « Entrée état : ... », etc.
+- Le `return` fait en sorte que le premier tour ne sert qu'à l'initialisation.
+
+### 2. Le travail
+
+- C'est le code qui s'exécute tant que l'on reste dans l'état.
+- Le `rate` est optionnel. Si l'état n'a pas de travail périodique, on peut retirer ce bloc.
+
+!!! warning "Attention!"
+    Les transitions placées **après** le `return` du `rate` ne sont vérifiées qu'au rythme du `rate`. Si une transition doit réagir rapidement (ex. : un arrêt d'urgence), placez-la **avant** ce `return`.
+
+### 3. Les transitions
+
+- Un état peut avoir plusieurs transitions. Chacune indique le prochain état et met `exiting` à vrai.
+- Si plusieurs conditions sont vraies en même temps, c'est la **dernière** qui gagne. Placez donc la transition la plus prioritaire à la fin, ou utilisez des `else if`.
+
+### 4. La sortie
+
+- Peu importe la transition, le nettoyage est fait **une seule fois** dans le bloc `if (exiting)`.
+- On remet `firstTime` à vrai pour que l'entrée soit refaite la prochaine fois que l'on reviendra dans cet état.
+- On change l'état **en dernier**. Au prochain tour de `loop()`, `stateManager()` appellera la fonction du nouvel état.
 
 ---
 
-## Exercice 1 : Allumer une DEL
-Dans cet exercice nous souhaitons démarrer avec tout éteint et que le bouton serve à allumer les DELs les unes à la suite des autres pour éclairer de plus en plus fort par exemple (ou ici faire des couleurs):
+## Le modèle de tâche
 
-- Premier appui la DEL verte s'allume    
-- Deuxième appui la DEL verte reste allumée et on allume la jaune
-- Troisième appui la DEL orange s'allume en plus
-- Quatrième appui la led rouge s'allume en plus
-- Cinquième appui tout s'éteint.
+Les tâches sont indépendantes des états. Elles sont appelées à chaque tour de `loop()` et s'exécutent à leur propre rythme.
 
-Cela ressemble fortement à une machine à état que l'on pourrait décrire ainsi
+**Tâche sans retour** : clignotement, affichage, etc.
 
-Plusieurs états:
+```cpp
+void xTask(unsigned long ct) {
+  static unsigned long lastTime = 0;
+  const int rate = 500;
 
-- tout éteint (REPOS)
-- Led Verte allumée (V)
-- Led Verte et Jaune allumées (VJ)
-- Led Verte, Jaune et Orange allumées (VJO)
-- Led Verte, Jaune et Orange et Rouge allumées (VJOR)
+  if (ct - lastTime < rate) return;
 
-état initial = repos
+  lastTime = ct;
 
-action possible = click sur le bouton
+  // Faire le code de la tâche ici
+}
+```
 
-et voici le diagramme des transitions possibles
+**Tâche avec retour** : lecture d'un capteur. Entre deux lectures, elle retourne la dernière valeur mesurée.
+
+```cpp
+int xTaskWithReturn(unsigned long ct) {
+  static unsigned long lastTime = 0;
+  const int rate = 500;
+  static int lastResult = 0;
+
+  if (ct - lastTime < rate) return lastResult;
+
+  lastTime = ct;
+
+  // Faire la lecture ici
+  lastResult = 1;
+
+  return lastResult;
+}
+```
+
+---
+
+## La structure du programme
+
+La `loop()` ne fait qu'orchestrer. Elle ne contient jamais de `delay()`.
+
+```cpp
+unsigned long currentTime = 0;
+
+void loop() {
+  currentTime = millis();
+
+  // 1. Les tâches lisent les capteurs et mettent les données à jour
+  distance = distanceTask(currentTime);
+  affichageTask(currentTime);
+
+  // 2. L'état actif réagit
+  stateManager(currentTime);
+}
+```
+
+Vous trouverez le modèle complet dans le dépôt du cours : [modele_fsm.ino](https://github.com/nbourre/1SX_robotique/blob/master/autres/modele_fsm/modele_fsm.ino){target="_blank"}.
+
+---
+
+# Mise en pratique : Robot Ranger
+
+Le robot possède un anneau de 12 DELs RGB. Nous allons l'utiliser pour réaliser une machine à états.
+
+## Faire un « clic » sans bouton
+
+Il n'y a pas de bouton sur le robot. Nous allons donc produire nos **événements** de deux façons :
+
+- **Avec le capteur de distance** : si la main reste à moins de 10 cm du capteur pendant 1 seconde, c'est un clic. Il faut retirer la main avant de pouvoir faire un autre clic.
+- **Avec le port série** : la réception du caractère `1` est un clic, et celle du caractère `2` est un double clic.
+
+Les événements sont des variables globales de type `bool`. Les tâches les mettent à vrai, l'état actif les utilise, puis on les remet à faux à la fin de la `loop()`. Ainsi, un événement n'est valide que pour **un seul tour** de `loop()`.
+
+```cpp
+// Événements : ils sont valides pour un seul tour de loop()
+bool clic = false;
+bool doubleClic = false;
+
+void loop() {
+  currentTime = millis();
+
+  // 1. Les tâches lisent les capteurs et produisent les événements
+  distance = distanceTask(currentTime);
+  clicDistanceTask(currentTime);
+  serialTask(currentTime);
+
+  // 2. L'état actif réagit aux événements
+  stateManager(currentTime);
+
+  // 3. Les événements ont été traités, on les efface
+  clic = false;
+  doubleClic = false;
+}
+```
+
+Voici les tâches qui produisent les événements.
+
+```cpp
+MeUltrasonicSensor ultraSensor(PORT_10);  // Adaptez le port selon votre branchement
+
+int distance = 400;
+
+// Tâche avec retour : lecture du capteur de distance
+int distanceTask(unsigned long ct) {
+  static unsigned long lastTime = 0;
+  const int rate = 100;
+  static int lastResult = 400;
+
+  if (ct - lastTime < rate) return lastResult;
+
+  lastTime = ct;
+
+  lastResult = ultraSensor.distanceCm();
+
+  return lastResult;
+}
+
+// Tâche qui transforme la distance en « clic »
+void clicDistanceTask(unsigned long ct) {
+  static bool mainPresente = false;
+  static bool clicEnvoye = false;
+  static unsigned long debutPresence = 0;
+
+  if (distance > 0 && distance < SEUIL_CLIC_CM) {
+    if (!mainPresente) {
+      mainPresente = true;
+      clicEnvoye = false;
+      debutPresence = ct;
+    }
+
+    if (!clicEnvoye && ct - debutPresence >= DUREE_CLIC) {
+      clic = true;
+      clicEnvoye = true;
+    }
+  } else {
+    mainPresente = false;
+  }
+}
+
+// Tâche de lecture du port série
+// '1' : clic, '2' : double clic
+void serialTask(unsigned long ct) {
+  if (!Serial.available()) return;
+
+  char c = Serial.read();
+
+  if (c == '1') clic = true;
+  else if (c == '2') doubleClic = true;
+}
+```
+
+**Question :** dans `clicDistanceTask`, à quoi sert la variable `clicEnvoye`? Que se passerait-il sans elle si on laisse la main devant le capteur pendant 5 secondes?
+
+---
+
+## Exercice 1 : Allumer l'anneau
+
+Nous souhaitons démarrer avec tout éteint et que chaque clic allume un segment de plus de l'anneau :
+
+- Premier clic : le segment vert s'allume
+- Deuxième clic : le segment vert reste allumé et on allume le jaune
+- Troisième clic : le segment orange s'allume en plus
+- Quatrième clic : le segment rouge s'allume en plus
+- Cinquième clic : tout s'éteint
+
+On peut décrire cette machine ainsi.
+
+Les états :
+
+- Tout éteint (`REPOS`)
+- Segment vert allumé (`ETAT_V`)
+- Segments vert et jaune allumés (`ETAT_VJ`)
+- Segments vert, jaune et orange allumés (`ETAT_VJO`)
+- Segments vert, jaune, orange et rouge allumés (`ETAT_VJOR`)
+
+L'état initial est `REPOS` et l'événement possible est le clic. Voici le diagramme des transitions possibles.
 
 ![](assets/fsm_diagram_01.png)
 
-Comment coder tout cela?
-
 ---
 
-Bon pour se concentrer sur l'essentiel, je vais utiliser la librairie `OneButton`.
+Commençons par l'énumération et une fonction qui affiche un niveau sur l'anneau. Puisque la couleur des DELs est persistante, on éteint tout l'anneau avant d'allumer les segments.
 
-Vous déclarez un objet bouton en précisant sur quelle pin il est connecté et s'il est actif à l'état `HIGH` ou `LOW` (c'est-à-dire si son `pinMode()` est en `INPUT_PULLUP` ou pas). Ensuite, vous attachez une fonction à appeler (on dit que c'est un *`callBack`* en anglais) quand une action est détectée sur le bouton.
+```cpp
+#include <MeAuriga.h>
 
-Dans le code, ça ressemble à ceci:
-```c
-#include <OneButton.h> // on inclut la librairie
-const byte buttonPin = 4; // on définit un nom pour la pin associée au bouton
-OneButton button(buttonPin, true); // true pour dire qu'on est en INPUT_PULLUP, donc actif LOW, connecté à GND
-```
+#define LEDNUM  12
+#define LED_PIN 44
 
-On déclare ensuite une fonction `callback`
+#define SEUIL_CLIC_CM 10    // Distance sous laquelle la main est détectée
+#define DUREE_CLIC    1000  // Temps (ms) que la main doit rester devant le capteur
 
-```c
-void simpleclick()
-{
-  // le code à exécuter quand on fait un click sur le bouton
-  // ...
+enum AppState {REPOS, ETAT_V, ETAT_VJ, ETAT_VJO, ETAT_VJOR};
+
+AppState appState = REPOS;
+
+MeRGBLed led(0, LEDNUM);
+
+// Allume les « niveau » premiers segments de 3 DELs
+// 0 : tout éteint, 4 : tout allumé
+void afficherNiveau(int niveau) {
+  const uint8_t couleurs[4][3] = {
+    {0, 127, 0},    // Vert
+    {127, 127, 0},  // Jaune
+    {127, 50, 0},   // Orange
+    {127, 0, 0}     // Rouge
+  };
+
+  led.setColor(0, 0, 0);
+
+  for (int segment = 0; segment < niveau; segment++) {
+    for (int i = 0; i < 3; i++) {
+      led.setColorAt(segment * 3 + i,
+                     couleurs[segment][0],
+                     couleurs[segment][1],
+                     couleurs[segment][2]);
+    }
+  }
+
+  led.show();
 }
 ```
-et dans le `setup()` on attache cette fonction au bouton
 
-```c
-void setup() {
-  // ...
-  button.attachClick(simpleclick); // on attache la fonction simpleclick au bouton
-  // ...
-}
-```
+Voici les deux premiers états. Remarquez que ces états n'ont pas de travail périodique : ils allument l'anneau à l'entrée et attendent un événement.
 
-Enfin dans la `loop()`, la librairie doit être appelée de manière répétitive pour voir si un bouton est appuyé.
+```cpp
+void reposState(unsigned long ct) {
+  static bool firstTime = true;
 
-```c
-void loop() {
-  button.tick();  // On vérifie l'état des boutons, ce qui déclenche les appels aux fonctions
-}
-```
+  if (firstTime) {
+    Serial.println("Entrée état : REPOS");
+    afficherNiveau(0);
 
-Voilà. L'utilisation d'un bouton est relativement simple d'emploi et ça permet de nous concentrer sur notre machine à état (si vous êtes curieux allez voir le [source de la librairie](https://github.com/mathertel/OneButton) et vous verrez que c'est aussi une machine à état).
+    firstTime = false;
+    return;
+  }
 
----
-**Revenons au code**
+  bool exiting = false;
+  AppState prochainEtat = REPOS;
 
-Il va falloir déclarer bien sûr toutes les pins utilisées pour les DELs, instancier le bouton, et coder la machine à état en utilisant une énumération pour les différents états et on va déclarer une fonction `callback` qui est appelée quand on appuie sur le bouton dans laquelle on aura un beau `switch/case` comme mentionné plus haut.
+  if (clic) {
+    prochainEtat = ETAT_V;
+    exiting = true;
+  }
 
-Voici le code commenté :
-
-```c
-// La librairie de gestion des boutons
-#include <OneButton.h>
-const byte buttonPin = 4; // notre bouton est sur la pin 4
-OneButton button(buttonPin, true); // true pour le mettre en INPUT_PULLUP
-
-// les pins utilisées pour les DELs
-const byte pinLedRouge = 8;
-const byte pinLedOrange = 9;
-const byte pinLedJaune = 10;
-const byte pinLedVerte = 11;
-
-// la liste des états possible de notre système
-// ainsi qu'une variable etatCourant prenant une de ces valeurs
-enum {REPOS, ETAT_V, ETAT_VJ, ETAT_VJO, ETAT_VJOR} etatCourant;
-
-// ------------------------------------------------------
-// Cette fonction installe l'état initial
-// ------------------------------------------------------
-void mettreAuRepos()
-{
-  digitalWrite(pinLedVerte,  LOW);
-  digitalWrite(pinLedJaune,  LOW);
-  digitalWrite(pinLedOrange, LOW);
-  digitalWrite(pinLedRouge,  LOW);
-  etatCourant = REPOS;
-}
-
-// ------------------------------------------------------
-// La fonction de call back, appelée automatiquement quand on clique
-// ------------------------------------------------------
-void simpleclick()
-{
-  switch (etatCourant) {
-    case REPOS: // on était au repos et on a un appui, on allume la verte
-      digitalWrite(pinLedVerte, HIGH); // DEL verte alimentée
-      etatCourant = ETAT_V; // on note le nouvel état de notre système
-      break;
-
-    case ETAT_V: // on était led verte allumée et on a un appui, on allume la jaune
-      digitalWrite(pinLedJaune, HIGH); // DEL jaune alimentée
-      etatCourant = ETAT_VJ;// on note le nouvel état de notre système
-      break;
-
-    case ETAT_VJ: // vert et jaune allumées, on a un appui, on allume la orange
-      digitalWrite(pinLedOrange, HIGH); // DEL orange alimentée
-      etatCourant = ETAT_VJO;// on note le nouvel état de notre système
-      break;
-
-    case ETAT_VJO:// vert, orange et jaune allumées, on a un appui, on allume la rouge
-      digitalWrite(pinLedRouge, HIGH); // DEL rouge alimentée
-      etatCourant = ETAT_VJOR;// on note le nouvel état de notre système
-      break;
-
-    case ETAT_VJOR: // tout était allumé, on a un appui, on retourne au repos
-      mettreAuRepos(); // on retourne à l'état initial
-      break;
+  if (exiting) {
+    Serial.println("Sortie état : REPOS");
+    firstTime = true;
+    appState = prochainEtat;
   }
 }
 
-// ------------------------------------------------------
-// On initialise notre système dans le setup
-// ------------------------------------------------------
-void setup() {
-  pinMode (pinLedRouge, OUTPUT);
-  pinMode (pinLedOrange, OUTPUT);
-  pinMode (pinLedJaune, OUTPUT);
-  pinMode (pinLedVerte, OUTPUT);
+void vState(unsigned long ct) {
+  static bool firstTime = true;
 
-  //conditions Initiales
-  mettreAuRepos();
+  if (firstTime) {
+    Serial.println("Entrée état : V");
+    afficherNiveau(1);
 
-  // On attache la fonction simpleClick() comme callBack
-  button.attachClick(simpleclick);
-}
+    firstTime = false;
+    return;
+  }
 
-void loop() {
-  // On vérifie l'état des boutons, ce qui déclenche l'appel de la fonction callBack si nécessaire
-  button.tick();
+  bool exiting = false;
+  AppState prochainEtat = ETAT_V;
 
-  // ici on peut faire autre chose du moment que ça ne prend pas trop longtemps
+  if (clic) {
+    prochainEtat = ETAT_VJ;
+    exiting = true;
+  }
 
+  if (exiting) {
+    Serial.println("Sortie état : V");
+    firstTime = true;
+    appState = prochainEtat;
+  }
 }
 ```
 
-Toute l'intelligence de la machine est donc dans la fonction de rappel `simpleclick()` qui est toute simple à lire grace au switch /case et à l'usage de code d'état simples à lire tels que déclarés dans l'`enum`.
+**À faire :**
 
-Pour faire simple, grâce au `switch/case` on regarde quel est notre état courant et comme on sait que cette fonction n'est appelée que lorsqu'on a reçu un clic, on sait qu'il faut passer à l'état suivant. En regardant sur le diagramme on sait quelle action il faut faire et quel est l'état suivant, il suffit donc de coder cela. c'est tout simple.
+1. Écrivez les fonctions `vjState`, `vjoState` et `vjorState`.
+2. Écrivez la fonction `stateManager()`.
+3. Dans le `setup()`, initialisez le port série à 115200 et configurez la broche de l'anneau avec `led.setpin(LED_PIN)`.
+4. Testez avec votre main devant le capteur, puis avec le moniteur série.
+
+!!! tip "Astuce"
+    Grâce aux messages « Entrée état » et « Sortie état », le moniteur série vous montre exactement le chemin parcouru dans le diagramme. C'est votre meilleur outil de débogage.
 
 ---
 
-## Exercice 2 : le double-clic
-Dans cet exercice nous souhaitons compliquer un peu le fonctionnement de notre machine précédente.
+## Exercice 2 : Le double clic
 
-C'est bien gentil de pouvoir augmenter la luminosité petit à petit, mais il y a des gens pressés sur terre et donc on nous demande maintenant de modifier notre machine pour qu'un double-clic sur le bouton allume toutes les DELS si elles n'étaient pas déjà toutes allumées et les éteignent toutes si elles étaient toute allumées.
+C'est bien d'augmenter la luminosité petit à petit, mais il y a des gens pressés sur terre. On nous demande maintenant qu'un double clic (caractère `2` dans le moniteur série) :
 
-Notre machine se complique donc un petit peu. On a un nouvel évènement à prendre en compte, le double click qui va générer des transitions nouvelles: une transition qui va de tous les états sauf "tout allumé" vers l'état "tout allumé", et une transition de tout allumé vers l'état de repos en cas de double click et que tout était allumé.
+- allume tous les segments s'ils ne sont pas déjà tous allumés;
+- éteigne tout si tout était allumé.
 
-Sur un diagramme, les nouvelles transitions ressemblent donc à cela:
+On a un nouvel événement à prendre en compte, le double clic. Il génère de nouvelles transitions : de tous les états sauf `ETAT_VJOR` vers `ETAT_VJOR`, et de `ETAT_VJOR` vers `REPOS`.
 
 ![](assets/fsm_diagram_02.png)
 
@@ -331,58 +515,41 @@ Ces nouvelles transitions s'ajoutent aux anciennes.
 
 ---
 
-Comment va-t-on gérer cela?
-
-Le concepteur de la librairie OneButton dans sa grande sagesse a prévu cela et cela fonctionne de la même manière que précédemment: vous déclarez une fonction "callback" qui sera appelée quand un double-clic est détecté. On va donc créer une fonction :
-    
-```cpp
-void doubleclick()
-{
-   // notre code ici en cas de double click
-}
-```
-
-et dans le `setup()` on va attacher cette fonction comme callback de double-clic:
-    
-```cpp
-button.attachDoubleClick(doubleclick);
-```
-
-Le code qui se trouve dans le callBack est simple: on peut soit faire un `if` sur l'état pour voir si toutes les DELs sont allumées et faire ce qu'il faut, ou conserver notre structure avec le `switch/case` (un peu moins efficace) ce que je vais faire ici puisque plus lisible.
-
-Cela nous donne donc ceci, toute la magie est dans la fonction `doubleclick()` :
+Avec notre modèle, on n'a qu'à ajouter une transition dans chaque état. Le bloc de sortie, lui, ne change pas. Par exemple, dans `vState` :
 
 ```cpp
-void doubleclick()
-{
-  switch (etatCourant) {
-    case REPOS:    // dans tous les états
-    case ETAT_V:   // sauf celui où tout était allumé
-    case ETAT_VJ:  // en cas de double click on veut
-    case ETAT_VJO: // allumer toutes les DELs
-      digitalWrite(pinLedVerte, HIGH);
-      digitalWrite(pinLedJaune, HIGH);
-      digitalWrite(pinLedOrange, HIGH);
-      digitalWrite(pinLedRouge, HIGH);
-      etatCourant = ETAT_VJOR;  // et on déclare notre nouvel état courant 
-      break;
+  bool exiting = false;
+  AppState prochainEtat = ETAT_V;
 
-    case ETAT_VJOR: // on a tout qui est allumé et on reçoit le double click
-      mettreAuRepos(); // donc on retourne à l'état de repos
-      break;
+  if (clic) {
+    prochainEtat = ETAT_VJ;
+    exiting = true;
   }
-}
+
+  // Nouvelle transition
+  if (doubleClic) {
+    prochainEtat = ETAT_VJOR;
+    exiting = true;
+  }
+
+  if (exiting) {
+    Serial.println("Sortie état : V");
+    firstTime = true;
+    appState = prochainEtat;
+  }
 ```
+
+**À faire :** ajoutez la transition du double clic dans tous les états.
+
+**Question :** dans `ETAT_VJOR`, le clic et le double clic mènent tous les deux à `REPOS`. Comment pourriez-vous écrire cette transition en un seul `if`?
 
 ---
-## Exercice 3 : Le chronomètre
-Dans cet exercice, on nous demande de nous montrer économe... Il ne faut pas laisser la lumière allumée trop longtemps et donc on nous demande de mettre une minuterie. Le cahier des charges stipule : "Si la lumière est allumée plus de 15 secondes sans action de la part de l'utilisateur, alors tout éteindre."
 
-Maintenant nous sommes rodés. On voit tout de suite qu'il s'agit d'un nouveau type d'événement qu'il va falloir prendre en compte dans notre machine à état : le temps qui passe.
+## Exercice 3 : La minuterie
 
-Notre machine se complique donc un petit peu. On a un nouvel évènement à prendre en compte, le "délai expiré" qui va générer des transitions nouvelles: une transition qui va de tous les états sauf "tout éteint" vers l'état "tout éteint"
+On nous demande maintenant d'être économe : « Si l'anneau est allumé plus de 15 secondes sans action de la part de l'utilisateur, alors tout éteindre. »
 
-Sur un diagramme, les nouvelles transitions ressemblent donc à cela:
+Il s'agit d'un nouveau type d'événement : le **temps qui passe**. Il génère une transition de tous les états, sauf `REPOS`, vers `REPOS`.
 
 ![](assets/fsm_diagram_03.png)
 
@@ -390,470 +557,404 @@ Ces nouvelles transitions s'ajoutent aux anciennes.
 
 ---
 
-Comment va-t-on gérer cela?
+On ne peut bien sûr pas mettre de `delay(15000)` dans le code, sinon le robot ne réagirait plus aux clics. On ne doit pas bloquer le code!
 
-On ne peut bien sûr pas mettre de delay(15000) dans notre code sinon les boutons ne seraient plus opérationnels. On ne doit pas bloquer le code! On ne va pas réinventer la roue pour cela, on va utiliser une technique classique.
+Remarquez que chaque action de l'utilisateur fait changer d'état. Ainsi, « 15 secondes sans action » revient à dire « 15 secondes dans le même état ». C'est exactement ce à quoi sert le bloc d'**entrée** : on y mémorise le moment où l'on est entré dans l'état.
 
-Vous avez tous lu le tutoriel (sinon il faut le lire) [blink without delay](https://docs.arduino.cc/built-in-examples/digital/BlinkWithoutDelay) qui est un des exemples standards de la gestion du temps. Pour ceux dont la langue de Shakespeare est un défi,  il y a l'excellent tutoriel d'[eskimon sur la gestion du temps](http://eskimon.fr/76-arduino-202-introduire-le-temps) et la fonction `millis()` (voir à la fin de l'article).
+```cpp
+#define DELAI_INACTIVITE 15000  // Temps (ms) sans action avant de tout éteindre
 
-Une fois que vous maitrisez ce concept, on va l'appliquer.
+void vState(unsigned long ct) {
+  static bool firstTime = true;
+  static unsigned long tempsEntree = 0;
+
+  if (firstTime) {
+    Serial.println("Entrée état : V");
+    afficherNiveau(1);
+    tempsEntree = ct;  // On mémorise l'heure d'entrée
+
+    firstTime = false;
+    return;
+  }
+
+  bool exiting = false;
+  AppState prochainEtat = ETAT_V;
+
+  if (clic) {
+    prochainEtat = ETAT_VJ;
+    exiting = true;
+  }
+
+  if (doubleClic) {
+    prochainEtat = ETAT_VJOR;
+    exiting = true;
+  }
+
+  // Nouvelle transition : délai expiré
+  if (ct - tempsEntree >= DELAI_INACTIVITE) {
+    prochainEtat = REPOS;
+    exiting = true;
+  }
+
+  if (exiting) {
+    Serial.println("Sortie état : V");
+    firstTime = true;
+    appState = prochainEtat;
+  }
+}
+```
+
+**À faire :** ajoutez la minuterie dans `vjState`, `vjoState` et `vjorState`.
 
 ---
 
-Il va donc nous falloir une variable `chrono` qui va mémoriser l'*heure* de la dernière action de l'utilisateur.
+## Code final
+
+Ce code correspond à l'ensemble du diagramme d'états.
+
+![](assets/fsm_diagram_04.png)
+
+Même si le diagramme semble compliqué, le code ne l'est pas. Chaque état est une fonction indépendante et chaque nouvelle exigence s'est traduite par une transition de plus. C'est ce qui rend cette structure saine et évolutive.
+
+<details markdown="1"><summary>Cliquez pour voir le code final</summary>
 
 ```cpp
-// On introduit le temps comme évènement supplémentaire
-unsigned long chrono; // attention, type unsigned long comme millis()
-const unsigned long TimeOut = 15000ul; // 15 secondes (le ul à la fin pour unsigned long, une bonne habitude à prendre)
-```
+#include <MeAuriga.h>
 
-L'évènement "délai expiré" est un événement comme un autre, il se gère au même niveau que là où on regarde si les boutons sont appuyés, donc dans la `loop()`.
+#define LEDNUM  12
+#define LED_PIN 44
 
-Après avoir vérifié les boutons, on va regarder si le délai depuis la dernière action est expiré et si c'est le cas, on va déclencher un appel à une fonction qui `timeOut()`.
+#define SEUIL_CLIC_CM    10     // Distance sous laquelle la main est détectée
+#define DUREE_CLIC       1000   // Temps (ms) que la main doit rester devant le capteur
+#define DELAI_INACTIVITE 15000  // Temps (ms) sans action avant de tout éteindre
 
-Cette fonction doit regarder dans quel état on est et si au moins une des DELs est allumée alors tout éteindre et revenir au repos. On pourrait faire un `switch/case` pour traiter chaque cas indépendamment et bien mettre du code pour chaque transition du diagramme comme dans l'exercice #2 où on avait conservé le `switch/case` pour la lisibilité, mais maintenant vous êtes rodés et des pros, donc on va juste tester le cas qui nous intéresse plutôt que de regarder tous les cas. En effet un simple test sur l'état courant pour voir si on n'est pas au repos suffit et dans ce cas revenir à l'état repos.
+// La liste des états possibles du système
+enum AppState {REPOS, ETAT_V, ETAT_VJ, ETAT_VJO, ETAT_VJOR};
 
-La fonction fera donc tout simplement :
+AppState appState = REPOS;
 
-```cpp
-void timeOut()
-{
-  if (etatCourant != REPOS) mettreAuRepos(); // si on n'est pas au repos, passer au repos
-}
-```
+MeRGBLed led(0, LEDNUM);
+MeUltrasonicSensor ultraSensor(PORT_10);  // Adaptez le port selon votre branchement
 
-Bien sûr il faut ré-armer notre compteur à chaque fois que l'utilisateur appuie sur un bouton puisque le cahier des charges dit 15 secondes après la dernière action. On va donc rajouter dans nos fonctions de callback `simpleclick()` et `doubleclick()` une ligne de code qui maintient notre "top chrono" en faisant simplement
+unsigned long currentTime = 0;
+int distance = 400;
 
-```cpp
-chrono = millis(); // on vient d'avoir une action donc on ré-arme notre chronomètre
-```
+// Événements : ils sont valides pour un seul tour de loop()
+bool clic = false;
+bool doubleClic = false;
 
----
+#pragma region Affichage
 
-Voici le code final de l'exercice #3
+// Allume les « niveau » premiers segments de 3 DELs
+// 0 : tout éteint, 4 : tout allumé
+void afficherNiveau(int niveau) {
+  const uint8_t couleurs[4][3] = {
+    {0, 127, 0},    // Vert
+    {127, 127, 0},  // Jaune
+    {127, 50, 0},   // Orange
+    {127, 0, 0}     // Rouge
+  };
 
-<details markdown="1"><summary>Cliquez pour voir</summary>
+  led.setColor(0, 0, 0);
 
-```cpp
-// La librairie de gestion des boutons
-#include <OneButton.h>
-const byte buttonPin = 4; // notre bouton est sur la pin 4
-OneButton button(buttonPin, true); // true pour le mettre en INPUT_PULLUP
-
-// les pins utilisées pour les DELs
-const byte pinLedRouge = 8;
-const byte pinLedOrange = 9;
-const byte pinLedJaune = 10;
-const byte pinLedVerte = 11;
-
-unsigned long currentTime;
-
-// On introduit le temps comme évènement supplémentaire
-unsigned long chrono; // attention, type unsigned long comme millis()
-const unsigned long TimeOut = 15000ul; // 15 secondes (le ul à la fin pour unsigned long)
-
-// la liste des états possible de notre système
-// ainsi qu'une variable etatCourant prenant une de ces valeurs
-enum {REPOS, ETAT_V, ETAT_VJ, ETAT_VJO, ETAT_VJOR} etatCourant;
-
-// ------------------------------------------------------
-// Cette fonction installe l'état initial
-// ------------------------------------------------------
-void mettreAuRepos()
-{
-  digitalWrite(pinLedVerte,  LOW);
-  digitalWrite(pinLedJaune,  LOW);
-  digitalWrite(pinLedOrange, LOW);
-  digitalWrite(pinLedRouge,  LOW);
-  etatCourant = REPOS;
-}
-
-// ------------------------------------------------------
-// La fonction de call back, appelée automatiquement quand on clique
-// ------------------------------------------------------
-void simpleclick()
-{
-  switch (etatCourant) {
-    case REPOS: // on était au repos et on a un appui, on allume la verte
-      digitalWrite(pinLedVerte, HIGH); // DEL verte alimentée
-      etatCourant = ETAT_V; // on note le nouvel état de notre système
-      break;
-
-    case ETAT_V: // on était led verte allumée et on a un appui, on allume la jaune
-      digitalWrite(pinLedJaune, HIGH); // DEL jaune alimentée
-      etatCourant = ETAT_VJ;// on note le nouvel état de notre système
-      break;
-
-    case ETAT_VJ: // vert et jaune allumées, on a un appui, on allume la orange
-      digitalWrite(pinLedOrange, HIGH); // DEL orange alimentée
-      etatCourant = ETAT_VJO;// on note le nouvel état de notre système
-      break;
-
-    case ETAT_VJO:// vert, orange et jaune allumées, on a un appui, on allume la rouge
-      digitalWrite(pinLedRouge, HIGH); // DEL rouge alimentée
-      etatCourant = ETAT_VJOR;// on note le nouvel état de notre système
-      break;
-
-    case ETAT_VJOR: // tout était allumé, on a un appui, on retourne au repos
-      mettreAuRepos(); // on retourne à l'état initial
-      break;
-  }
-  chrono = millis(); // on vient d'avoir une action donc on ré-arme notre chronomètre
-}
-
-// ------------------------------------------------------
-// La fonction de call back, appelée automatiquement quand on double clique
-// ------------------------------------------------------
-void doubleclick()
-{
-  switch (etatCourant) {
-    case REPOS:    // dans tous les états
-    case ETAT_V:   // sauf celui où tout était allumé
-    case ETAT_VJ:  // en cas de double click on veut
-    case ETAT_VJO: // allumer toutes les DELs
-      digitalWrite(pinLedVerte, HIGH);
-      digitalWrite(pinLedJaune, HIGH);
-      digitalWrite(pinLedOrange, HIGH);
-      digitalWrite(pinLedRouge, HIGH);
-      etatCourant = ETAT_VJOR;  // et on déclare notre nouvel état courant
-      break;
-
-    case ETAT_VJOR: // on a tout qui est allumé et on reçoit le double click
-      mettreAuRepos(); // donc on retourne à l'état de repos
-      break;
-  }
-  chrono = millis(); // on vient d'avoir une action donc on ré-arme notre chronomètre
-}
-
-// ------------------------------------------------------
-// La fonction appelée en cas de dépassement du délai
-// (on pourrait aussi faire un if (etatCourant != REPOS) mettreAuRepos(); )
-// ------------------------------------------------------
-void timeOut()
-{
-  /* // version longue si on veut le switch case
-    switch (etatCourant) {
-    case ETAT_V:    // pour tous les états
-    case ETAT_VO:   // sauf celui au repos
-    case ETAT_VOJ:  // on doit tout éteindre
-    case ETAT_VOJR: // et revenir à l'état initial
-      mettreAuRepos(); // ce que fait cette fonction
-      break;
+  for (int segment = 0; segment < niveau; segment++) {
+    for (int i = 0; i < 3; i++) {
+      led.setColorAt(segment * 3 + i,
+                     couleurs[segment][0],
+                     couleurs[segment][1],
+                     couleurs[segment][2]);
     }
-  */
-  // version courte, si on n'est pas au repos, alors passer au repos
-  if (etatCourant != REPOS) mettreAuRepos();
+  }
 
-  // à noter que le timeOut continuera de se déclencher toutes les 15 secondes
-  // mais ne fera rien puisqu'on sera au repos
-  // ça peut être utile pour continuer à faire autre chose
-  // sinon il faut tester avant de l’appeler qu’on n’est pas au repos
+  led.show();
 }
 
-// ------------------------------------------------------
-// On initialise notre système dans le setup
-// ------------------------------------------------------
+#pragma endregion
+
+#pragma region Tâches
+
+// Tâche avec retour : lecture du capteur de distance
+int distanceTask(unsigned long ct) {
+  static unsigned long lastTime = 0;
+  const int rate = 100;
+  static int lastResult = 400;
+
+  if (ct - lastTime < rate) return lastResult;
+
+  lastTime = ct;
+
+  lastResult = ultraSensor.distanceCm();
+
+  return lastResult;
+}
+
+// Tâche qui transforme la distance en « clic »
+// Clic : la main reste à moins de SEUIL_CLIC_CM pendant DUREE_CLIC
+// Il faut retirer la main pour pouvoir faire un autre clic
+void clicDistanceTask(unsigned long ct) {
+  static bool mainPresente = false;
+  static bool clicEnvoye = false;
+  static unsigned long debutPresence = 0;
+
+  if (distance > 0 && distance < SEUIL_CLIC_CM) {
+    if (!mainPresente) {
+      mainPresente = true;
+      clicEnvoye = false;
+      debutPresence = ct;
+    }
+
+    if (!clicEnvoye && ct - debutPresence >= DUREE_CLIC) {
+      clic = true;
+      clicEnvoye = true;
+    }
+  } else {
+    mainPresente = false;
+  }
+}
+
+// Tâche de lecture du port série
+// '1' : clic, '2' : double clic
+void serialTask(unsigned long ct) {
+  if (!Serial.available()) return;
+
+  char c = Serial.read();
+
+  if (c == '1') clic = true;
+  else if (c == '2') doubleClic = true;
+}
+
+#pragma endregion
+
+#pragma region États
+
+void reposState(unsigned long ct) {
+  static bool firstTime = true;
+
+  if (firstTime) {
+    Serial.println("Entrée état : REPOS");
+    afficherNiveau(0);
+
+    firstTime = false;
+    return;
+  }
+
+  bool exiting = false;
+  AppState prochainEtat = REPOS;
+
+  if (clic) {
+    prochainEtat = ETAT_V;
+    exiting = true;
+  }
+
+  if (doubleClic) {
+    prochainEtat = ETAT_VJOR;
+    exiting = true;
+  }
+
+  if (exiting) {
+    Serial.println("Sortie état : REPOS");
+    firstTime = true;
+    appState = prochainEtat;
+  }
+}
+
+void vState(unsigned long ct) {
+  static bool firstTime = true;
+  static unsigned long tempsEntree = 0;
+
+  if (firstTime) {
+    Serial.println("Entrée état : V");
+    afficherNiveau(1);
+    tempsEntree = ct;
+
+    firstTime = false;
+    return;
+  }
+
+  bool exiting = false;
+  AppState prochainEtat = ETAT_V;
+
+  if (clic) {
+    prochainEtat = ETAT_VJ;
+    exiting = true;
+  }
+
+  if (doubleClic) {
+    prochainEtat = ETAT_VJOR;
+    exiting = true;
+  }
+
+  if (ct - tempsEntree >= DELAI_INACTIVITE) {
+    prochainEtat = REPOS;
+    exiting = true;
+  }
+
+  if (exiting) {
+    Serial.println("Sortie état : V");
+    firstTime = true;
+    appState = prochainEtat;
+  }
+}
+
+void vjState(unsigned long ct) {
+  static bool firstTime = true;
+  static unsigned long tempsEntree = 0;
+
+  if (firstTime) {
+    Serial.println("Entrée état : VJ");
+    afficherNiveau(2);
+    tempsEntree = ct;
+
+    firstTime = false;
+    return;
+  }
+
+  bool exiting = false;
+  AppState prochainEtat = ETAT_VJ;
+
+  if (clic) {
+    prochainEtat = ETAT_VJO;
+    exiting = true;
+  }
+
+  if (doubleClic) {
+    prochainEtat = ETAT_VJOR;
+    exiting = true;
+  }
+
+  if (ct - tempsEntree >= DELAI_INACTIVITE) {
+    prochainEtat = REPOS;
+    exiting = true;
+  }
+
+  if (exiting) {
+    Serial.println("Sortie état : VJ");
+    firstTime = true;
+    appState = prochainEtat;
+  }
+}
+
+void vjoState(unsigned long ct) {
+  static bool firstTime = true;
+  static unsigned long tempsEntree = 0;
+
+  if (firstTime) {
+    Serial.println("Entrée état : VJO");
+    afficherNiveau(3);
+    tempsEntree = ct;
+
+    firstTime = false;
+    return;
+  }
+
+  bool exiting = false;
+  AppState prochainEtat = ETAT_VJO;
+
+  if (clic) {
+    prochainEtat = ETAT_VJOR;
+    exiting = true;
+  }
+
+  if (doubleClic) {
+    prochainEtat = ETAT_VJOR;
+    exiting = true;
+  }
+
+  if (ct - tempsEntree >= DELAI_INACTIVITE) {
+    prochainEtat = REPOS;
+    exiting = true;
+  }
+
+  if (exiting) {
+    Serial.println("Sortie état : VJO");
+    firstTime = true;
+    appState = prochainEtat;
+  }
+}
+
+void vjorState(unsigned long ct) {
+  static bool firstTime = true;
+  static unsigned long tempsEntree = 0;
+
+  if (firstTime) {
+    Serial.println("Entrée état : VJOR");
+    afficherNiveau(4);
+    tempsEntree = ct;
+
+    firstTime = false;
+    return;
+  }
+
+  bool exiting = false;
+  AppState prochainEtat = ETAT_VJOR;
+
+  // Clic, double clic ou inactivité : on retourne au repos
+  if (clic || doubleClic || ct - tempsEntree >= DELAI_INACTIVITE) {
+    prochainEtat = REPOS;
+    exiting = true;
+  }
+
+  if (exiting) {
+    Serial.println("Sortie état : VJOR");
+    firstTime = true;
+    appState = prochainEtat;
+  }
+}
+
+#pragma endregion
+
+void stateManager(unsigned long ct) {
+  switch (appState) {
+    case REPOS:
+      reposState(ct);
+      break;
+    case ETAT_V:
+      vState(ct);
+      break;
+    case ETAT_VJ:
+      vjState(ct);
+      break;
+    case ETAT_VJO:
+      vjoState(ct);
+      break;
+    case ETAT_VJOR:
+      vjorState(ct);
+      break;
+  }
+}
+
+#pragma region setup-loop
+
 void setup() {
-  pinMode (pinLedRouge,  OUTPUT);
-  pinMode (pinLedOrange, OUTPUT);
-  pinMode (pinLedJaune,  OUTPUT);
-  pinMode (pinLedVerte,  OUTPUT);
-
-  //conditions Initiales
-  mettreAuRepos();
-
-  // On attache la fonction simpleClick() comme callBack en cas de simple click
-  button.attachClick(simpleclick);
-
-  // On attache la fonction doubleClick() comme callBack en cas de double click
-  button.attachDoubleClick(doubleclick);
+  Serial.begin(115200);
+  led.setpin(LED_PIN);
 }
 
 void loop() {
   currentTime = millis();
 
-  // On vérifie l'état des boutons, ce qui déclenche l'appel d'une des fonctions callBack si nécessaire
-  button.tick();
+  // 1. Les tâches lisent les capteurs et produisent les événements
+  distance = distanceTask(currentTime);
+  clicDistanceTask(currentTime);
+  serialTask(currentTime);
 
-  // On vérifie le timer et on déclenche l'évènement si nécessaire
-  // rajouter dans la condition “&& (etatCourant != REPOS)” si vous ne souhaitez pas
-  // appeler la fonction au repos
-  if (currentTime - chrono >= TimeOut) {
-    timeOut();
-    chrono = millis(); // on ré-arme notre chronomètre
-  }
+  // 2. L'état actif réagit aux événements
+  stateManager(currentTime);
 
-  // ici on peut faire autre chose du moment que ça ne prend pas trop longtemps
-
+  // 3. Les événements ont été traités, on les efface
+  clic = false;
+  doubleClic = false;
 }
+
+#pragma endregion
 ```
-Ce code correspond à l'ensemble du diagramme d'états
-
-![](assets/fsm_diagram_04.png)
-
-
-Qui bien que "compliqué" car il y a beaucoup de choses à gérer, n'est pas compliqué à programmer, même si on vous rajoute des transitions et des contraintes, car vous avez créé une structure de code saine et évolutive.
 
 </details>
-
-Cette technique s'applique à de nombreux cas, donc il est bon de la maîtriser
-
-
-
-Bon codage à toutes et tous !
-
----
-
-# Mise en pratique : Robot Ranger
-Le robot du cours possède un anneau de DELs RGB. Nous allons utiliser ces DELs pour réaliser une machine à état fini. En guise de bouton, nous allons lui envoyer des commandes via le port série.
-
-**Étape 1** : Fonctions pour allumer les DELs
-
-```cpp
-#include <MeAuriga.h>
-
-#define LEDNUM  12
-
-// on-board LED ring, at PORT0 (onboard)
-MeRGBLed led( 0, LEDNUM );
-
-//...
-
-// Attention, un index de 0 allume toutes les DELs
-void showSegment(short startIdx, short nbLeds, uint8_t red, uint8_t green, uint8_t blue) {
-  short endIdx = startIdx + nbLeds;
-  for (short i = startIdx; i < endIdx; i++) {
-    led.setColorAt(i, red, green, blue);
-  }
-  led.show();
-}
-
-void showColor(uint8_t red, uint8_t green, uint8_t blue) {
-  led.setColor(red, green, blue);
-  led.show();
-}
-
-void showGreen() {
-  showSegment(1, 3, 0, 127, 0);
-}
-
-void showYellow() {
-  showSegment(4, 3, 127, 127, 0);
-}
-
-void showOrange() {
-  showSegment(7, 3, 127, 64, 0);
-}
-
-void showRed() {
-  showSegment(10, 3, 127, 0, 0);
-}
-
-
-```
-
-## Exercice 1 : Allumer l'anneau
-
-Dans cet exercice nous souhaitons démarrer avec tout éteint et que la réception de la valeur `1` via le port série serve à allumer les DELs les unes à la suite des autres pour éclairer de plus en plus fort par exemple (ou ici faire des couleurs):
-
-- Premier appui le segment vert s'allume
-- Deuxième appui le segment vert reste allumé et on allume le jaune
-- Troisième appui le segment orange s'allume en plus
-- Quatrième appui le segment rouge s'allume en plus
-- Cinquième appui tout s'éteint.
-
-Cela ressemble fortement à une machine à état que l'on pourrait décrire ainsi
-
-Plusieurs états:
-
-- tout éteint (REPOS)
-- Segment Vert allumé (V)
-- Segment Vert et Jaune allumés (VJ)
-- Segment Vert, Jaune et Orange allumés (VJO)
-- Segment Vert, Jaune et Orange et Rouge allumés (VJOR)
-
-état initial = repos
-
-action possible = click sur le bouton
-
-et voici le diagramme des transitions possibles
-
-![](assets/fsm_diagram_01.png)
-
-Comment coder tout cela?
-
----
-
-Pour se concentrer sur l'essentiel, je vais utiliser la méthode `serialEvent` pour capturer la valeur reçue sur le port série.
-
-```cpp
-
-// On simule le click en envoyant la valeur 1 sur le port série  
-void simpleClick() {
-  // le code à exécuter quand on fait un click sur le bouton
-  
-}
-
-void serialEvent() {
-  if (!Serial.available()) return;
-
-  char c = Serial.read();
-  Serial.print("J'ai reçu : ");
-  Serial.println(c);
-
-  switch (c) {
-    case '1':
-      simpleClick();
-      break;
-  }
-}
-
-```
-
-
-Voilà. La simulation d'un bouton est relativement simple d'emploi et ça permet de nous concentrer sur notre machine à état.
-
----
-**Revenons au code**
-
-Voici le code commenté :
-
-```cpp
-#include <MeAuriga.h>
-
-// la liste des états possible de notre système
-// ainsi qu'une variable etatCourant prenant une de ces valeurs
-enum {REPOS, ETAT_V, ETAT_VJ, ETAT_VJO, ETAT_VJOR} etatCourant;
-
-#define LEDNUM  12
-
-// on-board LED ring, at PORT0 (onboard)
-MeRGBLed led( 0, LEDNUM );
-
-unsigned long currentTime = 0;
- 
-
-void serialEvent() {
-  if (!Serial.available()) return;
-
-  char c = Serial.read();
-  Serial.print("J'ai reçu : ");
-  Serial.println(c);
-
-  switch (c) {
-    case '1':
-      simpleClick();
-      break;
-  }
-}
-
-// ------------------------------------------------------
-// Cette fonction installe l'état initial
-// ------------------------------------------------------
-void mettreAuRepos()
-{
-  showColor(0, 0, 0);
-  etatCourant = REPOS;
-}
-
-// Attention, un index de 0 allume toutes les DELs
-void showSegment(short startIdx, short nbLeds, uint8_t red, uint8_t green, uint8_t blue) {
-  short endIdx = startIdx + nbLeds;
-  for (short i = startIdx; i < endIdx; i++) {
-    led.setColorAt(i, red, green, blue);
-  }
-  led.show();
-}
-
-void showColor(uint8_t red, uint8_t green, uint8_t blue) {
-  led.setColor(red, green, blue);
-  led.show();
-}
-
-void showGreen() {
-  showSegment(0, 3, 0, 127, 0);
-}
-
-void showYellow() {
-  showSegment(3, 3, 127, 127, 0);
-}
-
-void showOrange() {
-  showSegment(6, 3, 127, 50, 0);
-}
-
-void showRed() {
-  showSegment(9, 3, 127, 0, 0);
-}
-
-// On simule le click en envoyant la valeur 1 sur le port série  
-void simpleClick() {
-  switch (etatCourant) {
-    case REPOS: // on était au repos et on a un appui, on allume la verte
-      showGreen(); // DEL verte alimentée
-      etatCourant = ETAT_V; // on note le nouvel état de notre système
-      break;
-
-    case ETAT_V: // on était led verte allumée et on a un appui, on allume la jaune
-      showYellow(); // DEL jaune alimentée
-      etatCourant = ETAT_VJ;// on note le nouvel état de notre système
-      break;
-
-    case ETAT_VJ: // vert et jaune allumées, on a un appui, on allume la orange
-      showOrange(); // DEL orange alimentée
-      etatCourant = ETAT_VJO;// on note le nouvel état de notre système
-      break;
-
-    case ETAT_VJO:// vert, orange et jaune allumées, on a un appui, on allume la rouge
-      showRed(); // DEL rouge alimentée
-      etatCourant = ETAT_VJOR;// on note le nouvel état de notre système
-      break;
-
-    case ETAT_VJOR: // tout était allumé, on a un appui, on retourne au repos
-      mettreAuRepos(); // on retourne à l'état initial
-      break;
-  }
-}
-
-void initRing() {
-  led.setpin( 44 );
-  mettreAuRepos();
-}
-
-void setup() {
-  Serial.begin(115200);
-  initRing();
-}
-
-void loop() {
-  currentTime = millis();  
-
-  // ici on peut faire autre chose du moment que ça ne prend pas trop longtemps
-  printTask(currentTime);
-}
-
-void printTask(unsigned long cT) {
-  static unsigned long lastTime = 0;
-  const int rate = 500;
-
-  if (cT - lastTime < rate) return;
-  lastTime = cT;
-
-  Serial.println(etatCourant);
-
-}
-```
-
-Toute l'intelligence de la machine est donc dans la fonction `simpleclick()` qui est toute simple à lire grace au `switch /case` et à l'usage de code d'état simples à lire tels que déclarés dans l'`enum`.
-
-Pour faire simple, grâce au `switch/case` on regarde quel est notre état courant et comme on sait que cette fonction n'est appelée que lorsqu'on a reçu un clic, on sait qu'il faut passer à l'état suivant. En regardant sur le diagramme on sait quelle action il faut faire et quel est l'état suivant, il suffit donc de coder cela. c'est tout simple.
-
-Pour le reste des exercices, partir de la partie [Exercice 2](#exercice-2--le-double-clic) de la version Arduino et adaptez le code pour le robot Ranger.
-
-Par exemple, la réception de la valeur `2` pour le double click, etc...
 
 ---
 
 # Références
-- [Billet sur la programmation d'automate fini/Machine à état fini](https://forum.arduino.cc/t/programmation-automate-fini-machine-a-etat/452532)
+
+- [Modèle FSM du cours](https://github.com/nbourre/1SX_robotique/blob/master/autres/modele_fsm/modele_fsm.ino){target="_blank"}
+- [Modèle de base états et tâches](https://github.com/nbourre/1SX_robotique/blob/master/modele_base_etat_tache/modele_base_etat_tache.ino){target="_blank"}
+- [Billet sur la programmation d'automate fini/machine à état fini](https://forum.arduino.cc/t/programmation-automate-fini-machine-a-etat/452532){target="_blank"}, qui a inspiré les exercices
