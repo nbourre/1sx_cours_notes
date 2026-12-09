@@ -422,14 +422,14 @@ Les états :
 | ![REPOS](assets/anneau_repos.png){ width="140" } | ![ETAT_V](assets/anneau_v.png){ width="140" } | ![ETAT_VJ](assets/anneau_vj.png){ width="140" } | ![ETAT_VJO](assets/anneau_vjo.png){ width="140" } | ![ETAT_VJOR](assets/anneau_vjor.png){ width="140" } |
 | Tout éteint | Vert | Vert et jaune | Vert, jaune et orange | Vert, jaune, orange et rouge |
 
-Chaque segment contient 3 DELs. Sur le module, les DELs sont numérotées de 1 à 12 dans le sens horaire, en partant du haut. Avec `setColorAt()`, l'index commence à 0 : la DEL 1 du module correspond à l'index 0.
+Chaque segment contient 3 DELs. Sur le module, les DELs sont numérotées de 1 à 12 dans le sens horaire, en partant du haut. Attention : avec `setColorAt()`, l'index 0 n'est **pas** la DEL du haut. Il correspond à la DEL située à **10 h** (la DEL 11 du module), puis les index avancent dans le sens horaire.
 
 | Segment | DELs du module | Index `setColorAt()` |
 |---|---|---|
-| Vert | 1, 2, 3 | 0, 1, 2 |
-| Jaune | 4, 5, 6 | 3, 4, 5 |
-| Orange | 7, 8, 9 | 6, 7, 8 |
-| Rouge | 10, 11, 12 | 9, 10, 11 |
+| Vert | 11, 12, 1 | 0, 1, 2 |
+| Jaune | 2, 3, 4 | 3, 4, 5 |
+| Orange | 5, 6, 7 | 6, 7, 8 |
+| Rouge | 8, 9, 10 | 9, 10, 11 |
 
 L'état initial est `REPOS` et l'événement possible est le clic. Voici le diagramme des transitions possibles.
 
