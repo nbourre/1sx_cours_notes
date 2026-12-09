@@ -417,11 +417,19 @@ On peut décrire cette machine ainsi.
 
 Les états :
 
-- Tout éteint (`REPOS`)
-- Segment vert allumé (`ETAT_V`)
-- Segments vert et jaune allumés (`ETAT_VJ`)
-- Segments vert, jaune et orange allumés (`ETAT_VJO`)
-- Segments vert, jaune, orange et rouge allumés (`ETAT_VJOR`)
+| `REPOS` | `ETAT_V` | `ETAT_VJ` | `ETAT_VJO` | `ETAT_VJOR` |
+|:---:|:---:|:---:|:---:|:---:|
+| ![REPOS](assets/anneau_repos.png){ width="140" } | ![ETAT_V](assets/anneau_v.png){ width="140" } | ![ETAT_VJ](assets/anneau_vj.png){ width="140" } | ![ETAT_VJO](assets/anneau_vjo.png){ width="140" } | ![ETAT_VJOR](assets/anneau_vjor.png){ width="140" } |
+| Tout éteint | Vert | Vert et jaune | Vert, jaune et orange | Vert, jaune, orange et rouge |
+
+Chaque segment contient 3 DELs. Sur le module, les DELs sont numérotées de 1 à 12 dans le sens horaire, en partant du haut. Avec `setColorAt()`, l'index commence à 0 : la DEL 1 du module correspond à l'index 0.
+
+| Segment | DELs du module | Index `setColorAt()` |
+|---|---|---|
+| Vert | 1, 2, 3 | 0, 1, 2 |
+| Jaune | 4, 5, 6 | 3, 4, 5 |
+| Orange | 7, 8, 9 | 6, 7, 8 |
+| Rouge | 10, 11, 12 | 9, 10, 11 |
 
 L'état initial est `REPOS` et l'événement possible est le clic. Voici le diagramme des transitions possibles.
 
